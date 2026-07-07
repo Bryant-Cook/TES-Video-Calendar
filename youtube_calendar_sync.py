@@ -1,0 +1,265 @@
+#!/usr/bin/env python3
+import os
+import sys
+import time
+import datetime
+from google.auth.transport.requests import Request
+from google.oauth2.credentials import Credentials
+from google_auth_oauthlib.flow import InstalledAppFlow
+from googleapiclient.discovery import build
+
+# Separate scopes for YouTube and Google Calendar
+YOUTUBE_SCOPES = ['https://www.googleapis.com/auth/youtube.readonly']
+CALENDAR_SCOPES = ['https://www.googleapis.com/auth/calendar']
+
+CREDENTIALS_FILE = 'credentials.json'
+TOKEN_YOUTUBE = 'token_youtube.json'
+TOKEN_CALENDAR = 'token_calendar.json'
+
+def get_service(token_file, scopes, port, api_name, api_version):
+    creds = None
+    if os.path.exists(token_file):
+        creds = Credentials.from_authorized_user_file(token_file, scopes)
+    
+    if not creds or not creds.valid:
+        if creds and creds.expired and creds.refresh_token:
+            try:
+                creds.refresh(Request())
+            except Exception:
+                creds = None
+        
+        if not creds or not creds.valid:
+            flow = InstalledAppFlow.from_client_secrets_file(CREDENTIALS_FILE, scopes)
+            creds = flow.run_local_server(host='127.0.0.1', port=port, prompt='select_account')
+            
+        with open(token_file, 'w') as token:
+            token.write(creds.to_json())
+
+    return build(api_name, api_version, credentials=creds)
+
+def get_google_services():
+    print("Authenticating YouTube (select 'The EPIC Storm' channel)...")
+    youtube = get_service(TOKEN_YOUTUBE, YOUTUBE_SCOPES, 52018, 'youtube', 'v3')
+    
+    print("Authenticating Google Calendar (select your personal email)...")
+    calendar = get_service(TOKEN_CALENDAR, CALENDAR_SCOPES, 52019, 'calendar', 'v3')
+    
+    return youtube, calendar
+
+def get_uploads_playlist_id(youtube):
+    # Fetch channel details to get the uploads playlist ID
+    channels_response = youtube.channels().list(
+        mine=True,
+        part='contentDetails'
+    ).execute()
+    
+    uploads_playlist_id = channels_response['items'][0]['contentDetails']['relatedPlaylists']['uploads']
+    return uploads_playlist_id
+
+def fetch_latest_videos(youtube, playlist_id, sync_all=False):
+    video_ids = []
+    next_page_token = None
+    
+    print("Fetching video list from YouTube...")
+    while True:
+        playlist_response = youtube.playlistItems().list(
+            playlistId=playlist_id,
+            part='snippet',
+            maxResults=50,
+            pageToken=next_page_token
+        ).execute()
+        
+        page_ids = [item['snippet']['resourceId']['videoId'] for item in playlist_response.get('items', [])]
+        video_ids.extend(page_ids)
+        
+        next_page_token = playlist_response.get('nextPageToken')
+        # If not syncing all history, stop after the first page (50 videos)
+        if not sync_all or not next_page_token:
+            break
+            
+    print(f"Total video IDs retrieved from YouTube: {len(video_ids)}")
+    if not video_ids:
+        return []
+    
+    # Get full details for those videos in batches of 50
+    videos = []
+    for i in range(0, len(video_ids), 50):
+        batch_ids = video_ids[i:i+50]
+        videos_response = youtube.videos().list(
+            id=','.join(batch_ids),
+            part='snippet,status'
+        ).execute()
+        
+        for item in videos_response.get('items', []):
+            video_id = item['id']
+            title = item['snippet']['title']
+            
+            privacy = item['status']['privacyStatus']
+            publish_time_str = item['status'].get('publishAt') or item['snippet'].get('publishedAt')
+            
+            videos.append({
+                'id': video_id,
+                'title': title,
+                'privacy': privacy,
+                'time': publish_time_str,
+                'description': item['snippet'].get('description', ''),
+                'url': f"https://www.youtube.com/watch?v={video_id}"
+            })
+    return videos
+
+def get_or_create_calendar(calendar_service):
+    # Check if a dedicated YouTube calendar already exists
+    calendar_list = calendar_service.calendarList().list().execute()
+    for cal in calendar_list.get('items', []):
+        if cal['summary'] == 'YouTube Schedule':
+            return cal['id']
+            
+    # If not, create a new one
+    calendar_metadata = {
+        'summary': 'YouTube Schedule',
+        'timeZone': 'America/New_York'
+    }
+    created_calendar = calendar_service.calendars().insert(body=calendar_metadata).execute()
+    print(f"Created new calendar: {created_calendar['summary']}")
+    return created_calendar['id']
+
+import re
+
+def post_moxfield_comment(video_id, description):
+    """Parses Moxfield link from description and posts comment 'Watch Video: https://youtu.be/{video_id}'."""
+    m = re.search(r'moxfield\.com/decks/([a-zA-Z0-9_-]+)', description)
+    if not m:
+        return 'na'
+    
+    deck_id = m.group(1)
+    
+    # Import decklinks to get access token safely
+    import sys
+    sys.path.append('/Users/bryantcook/bin')
+    try:
+        import decklinks
+        access = decklinks.get_moxfield_token()
+    except Exception as e:
+        print(f"Failed to import decklinks or get token: {e}")
+        return 'false'
+        
+    if not access:
+        print("Moxfield token not available.")
+        return 'false'
+        
+    import urllib.request as ur
+    import json
+    
+    url = f'https://api2.moxfield.com/v1/decks/all/{deck_id}/comments'
+    payload = {'text': f'Watch Video: https://youtu.be/{video_id}'}
+    headers = {
+        'User-Agent': 'MoxKey; theepicstorm REMOVED',
+        'Content-Type': 'application/json',
+        'Authorization': f'Bearer {access}'
+    }
+    req = ur.Request(url, data=json.dumps(payload).encode('utf-8'), method='POST', headers=headers)
+    try:
+        with ur.urlopen(req) as resp:
+            if resp.status in (200, 201):
+                print(f"Automatically posted YouTube comment on Moxfield deck {deck_id}!")
+                return 'true'
+    except Exception as e:
+        print(f"Failed to post Moxfield comment for video {video_id}: {e}")
+        return 'false'
+    return 'false'
+
+def sync_videos_to_calendar(calendar_service, calendar_id, videos):
+    now = datetime.datetime.now(datetime.timezone.utc)
+    for video in videos:
+        if not video['time']:
+            continue
+            
+        video_id = video['id']
+        title = video['title']
+        video_url = video['url']
+        privacy = video['privacy'].capitalize()
+        
+        # Calculate start/end times (default to a 1-hour block for the event)
+        start_time = video['time']
+        dt_start = datetime.datetime.fromisoformat(start_time.replace('Z', '+00:00'))
+        
+        # Prepend [Scheduled] if the publish time is in the future
+        if dt_start > now:
+            event_title = f"[Scheduled] {title}"
+        else:
+            event_title = title
+        dt_end = dt_start + datetime.timedelta(hours=1)
+        end_time = dt_end.isoformat().replace('+00:00', 'Z')
+        
+        # Check if the event already exists using its private extended properties
+        existing_events = calendar_service.events().list(
+            calendarId=calendar_id,
+            privateExtendedProperty=f"youtube_video_id={video_id}"
+        ).execute()
+        
+        events = existing_events.get('items', [])
+        comment_status = None
+        if events:
+            event = events[0]
+            comment_status = event.get('extendedProperties', {}).get('private', {}).get('moxfield_comment_posted')
+            
+        # Post comment immediately once the video is scheduled/synced
+        if not comment_status or comment_status == 'false':
+            comment_status = post_moxfield_comment(video_id, video.get('description', ''))
+            
+        event_body = {
+            'summary': event_title,
+            'description': f"Link: {video_url}\nStatus: {privacy}",
+            'start': {'dateTime': start_time, 'timeZone': 'UTC'},
+            'end': {'dateTime': end_time, 'timeZone': 'UTC'},
+            'extendedProperties': {
+                'private': {
+                    'youtube_video_id': video_id,
+                    'moxfield_comment_posted': comment_status or 'na'
+                }
+            }
+        }
+        
+        if events:
+            # Event exists — check if it needs an update
+            event = events[0]
+            event_id = event['id']
+            
+            # Update only if title, time, or comment_status changed
+            current_start = event['start'].get('dateTime')
+            current_summary = event.get('summary')
+            current_comment_status = event.get('extendedProperties', {}).get('private', {}).get('moxfield_comment_posted')
+            
+            # Normalize ISO strings for comparison
+            if current_start != start_time or current_summary != event_title or current_comment_status != comment_status:
+                calendar_service.events().patch(
+                    calendarId=calendar_id,
+                    eventId=event_id,
+                    body=event_body
+                ).execute()
+                print(f"Updated: {event_title} (Moxfield comment status: {comment_status})")
+        else:
+            # Event doesn't exist — create it
+            calendar_service.events().insert(
+                calendarId=calendar_id,
+                body=event_body
+            ).execute()
+            print(f"Created event: {event_title} (Moxfield comment status: {comment_status})")
+            
+        # Add a tiny sleep to avoid Google Calendar API rate limits
+        time.sleep(0.1)
+
+def main():
+    sync_all = '--sync-all' in sys.argv
+    try:
+        youtube, calendar = get_google_services()
+        playlist_id = get_uploads_playlist_id(youtube)
+        videos = fetch_latest_videos(youtube, playlist_id, sync_all=sync_all)
+        calendar_id = get_or_create_calendar(calendar)
+        sync_videos_to_calendar(calendar, calendar_id, videos)
+        print("Sync completed successfully.")
+    except Exception as e:
+        print(f"Error occurred during sync: {e}")
+
+if __name__ == '__main__':
+    main()
