@@ -127,11 +127,32 @@ import re
 
 def post_moxfield_comment(video_id, description):
     """Parses Moxfield link from description and posts comment 'Watch Video: https://youtu.be/{video_id}'."""
-    m = re.search(r'moxfield\.com/decks/([a-zA-Z0-9_-]+)', description)
-    if not m:
-        return 'na'
+    import urllib.request as ur
+    import json
     
-    deck_id = m.group(1)
+    m = re.search(r'moxfield\.com/decks/([a-zA-Z0-9_-]+)', description)
+    deck_id = None
+    if m:
+        deck_id = m.group(1)
+    else:
+        # Resolve shortened links (e.g. links.theepicstorm.com/?c=...) to find Moxfield deck URL
+        short_links = re.findall(r'https?://links\.theepicstorm\.com/[^\s#"\']+', description)
+        for sl in short_links:
+            req = ur.Request(sl, method='GET')
+            req.add_header('User-Agent', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36')
+            try:
+                with ur.urlopen(req, timeout=5) as resp:
+                    resolved_url = resp.url
+                    match = re.search(r'moxfield\.com/decks/([a-zA-Z0-9_-]+)', resolved_url)
+                    if match:
+                        deck_id = match.group(1)
+                        print(f"Resolved shortened link {sl} to Moxfield deck {deck_id}")
+                        break
+            except Exception as e:
+                print(f"Failed to resolve link {sl}: {e}")
+                
+    if not deck_id:
+        return 'na'
     
     # Import decklinks to get access token safely
     import sys
@@ -147,9 +168,6 @@ def post_moxfield_comment(video_id, description):
         print("Moxfield token not available.")
         return 'false'
         
-    import urllib.request as ur
-    import json
-    
     url = f'https://api2.moxfield.com/v1/decks/all/{deck_id}/comments'
     payload = {'text': f'Watch Video: https://youtu.be/{video_id}'}
     headers = {
@@ -204,7 +222,7 @@ def sync_videos_to_calendar(calendar_service, calendar_id, videos):
             comment_status = event.get('extendedProperties', {}).get('private', {}).get('moxfield_comment_posted')
             
         # Post comment immediately once the video is scheduled/synced
-        if not comment_status or comment_status == 'false':
+        if not comment_status or comment_status in ('false', 'na'):
             comment_status = post_moxfield_comment(video_id, video.get('description', ''))
             
         event_body = {
