@@ -1,0 +1,28 @@
+# TES-Video-Calendar
+
+A collection of calendar integration scripts and WooCommerce extensions for **The EPIC Storm** website, automating tutoring availability scheduling and YouTube release schedules.
+
+## Sub-Projects
+
+### 1. WooCommerce Tutoring Availability Tab (WordPress Plugin)
+- **File**: `theepicstorm-tutoring-availability.php`
+- **Description**: A WordPress plugin that injects a custom "Availability" tab containing an embedded Google Calendar directly on the WooCommerce tutoring product page (specifically for product ID 7315).
+
+### 2. YouTube Google Calendar Synchronizer (Python Script)
+- **File**: `youtube_calendar_sync.py`
+- **Description**: An automation script that uses the YouTube Data API to fetch upcoming scheduled videos and live streams, and maps them directly as events on a Google Calendar.
+
+### 3. Tutoring Event Manager (Python Script)
+- **File**: `manage_tutoring.py`
+- **Description**: An automation utility that interfaces with the Google Calendar API to manage, update, and format booking slots or scheduled tutoring events under Eastern Time.
+
+## Technology Stack
+
+- **WordPress Extension**: PHP, WooCommerce APIs
+- **Google & YouTube Integrations**: Python 3, `google-auth`, `google-api-python-client`
+
+## Configuration
+
+Google OAuth API credentials are required for the Python scripts and are stored locally:
+- `credentials.json` — Desktop app OAuth client secret from Google Cloud Console.
+- `token_calendar.json` / `token_youtube.json` — OAuth user access tokens authorizing calendar writing and YouTube reading.
