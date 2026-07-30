@@ -17,12 +17,11 @@ TOKEN_YOUTUBE = 'token_youtube.json'
 TOKEN_CALENDAR = 'token_calendar.json'
 
 def queue_mac_notification(message):
-    queue_path = os.path.expanduser("~/TES-YouTube-Plugin/notifications_queue.txt")
+    import subprocess
     try:
-        with open(queue_path, "a") as f:
-            f.write(message + "\n")
+        subprocess.run(["osascript", "-e", f'display notification "{message}" with title "YouTube Calendar Sync"'])
     except Exception as e:
-        print(f"Failed to queue mac notification: {e}")
+        print(f"Failed to trigger mac notification: {e}")
 
 def get_service(token_file, scopes, port, api_name, api_version):
     creds = None
