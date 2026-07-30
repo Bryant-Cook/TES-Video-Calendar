@@ -209,6 +209,10 @@ def find_and_move_past_events(calendar_service, new_calendar_id):
 
 def sync_availability(calendar_service, new_calendar_id):
     print("\nSyncing future availability (next 30 days)...")
+    
+    created_count = 0
+    deleted_count = 0
+    
     now_dt = datetime.datetime.now(TZ)
     start_date = now_dt.date()
     end_date = start_date + datetime.timedelta(days=30)
@@ -283,6 +287,7 @@ def sync_availability(calendar_service, new_calendar_id):
                     calendarId=new_calendar_id,
                     eventId=event['id']
                 ).execute()
+                deleted_count += 1
                 continue
                 
         # If valid (or booked session), map it by start time
@@ -328,6 +333,9 @@ def sync_availability(calendar_service, new_calendar_id):
                 calendarId=new_calendar_id,
                 body=event_body
             ).execute()
+            created_count += 1
+            
+    return created_count, deleted_count
 
 def main():
     try:

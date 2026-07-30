@@ -16,6 +16,14 @@ CREDENTIALS_FILE = 'credentials.json'
 TOKEN_YOUTUBE = 'token_youtube.json'
 TOKEN_CALENDAR = 'token_calendar.json'
 
+def queue_mac_notification(message):
+    queue_path = os.path.expanduser("~/TES-YouTube-Plugin/notifications_queue.txt")
+    try:
+        with open(queue_path, "a") as f:
+            f.write(message + "\n")
+    except Exception as e:
+        print(f"Failed to queue mac notification: {e}")
+
 def get_service(token_file, scopes, port, api_name, api_version):
     creds = None
     if os.path.exists(token_file):
@@ -235,6 +243,13 @@ def sync_videos_to_calendar(calendar_service, calendar_id, videos):
                     'youtube_video_id': video_id,
                     'moxfield_comment_posted': comment_status or 'na'
                 }
+            },
+            'reminders': {
+                'useDefault': False,
+                'overrides': [
+                    {'method': 'popup', 'minutes': 60},
+                    {'method': 'popup', 'minutes': 10},
+                ]
             }
         }
         
@@ -248,14 +263,25 @@ def sync_videos_to_calendar(calendar_service, calendar_id, videos):
             current_summary = event.get('summary')
             current_comment_status = event.get('extendedProperties', {}).get('private', {}).get('moxfield_comment_posted')
             
+            # Check existing reminders
+            current_reminders = event.get('reminders', {})
+            needs_reminder_update = False
+            if current_reminders.get('useDefault') is not False:
+                needs_reminder_update = True
+            else:
+                overrides = current_reminders.get('overrides', [])
+                if len(overrides) != 2 or not any(o.get('minutes') == 60 for o in overrides) or not any(o.get('minutes') == 10 for o in overrides):
+                    needs_reminder_update = True
+            
             # Normalize ISO strings for comparison
-            if current_start != start_time or current_summary != event_title or current_comment_status != comment_status:
+            if current_start != start_time or current_summary != event_title or current_comment_status != comment_status or needs_reminder_update:
                 calendar_service.events().patch(
                     calendarId=calendar_id,
                     eventId=event_id,
                     body=event_body
                 ).execute()
                 print(f"Updated: {event_title} (Moxfield comment status: {comment_status})")
+                updated_count += 1
         else:
             # Event doesn't exist — create it
             calendar_service.events().insert(
@@ -263,9 +289,13 @@ def sync_videos_to_calendar(calendar_service, calendar_id, videos):
                 body=event_body
             ).execute()
             print(f"Created event: {event_title} (Moxfield comment status: {comment_status})")
+            created_count += 1
             
         # Add a tiny sleep to avoid Google Calendar API rate limits
         time.sleep(0.1)
+        
+    if created_count > 0 or updated_count > 0:
+        queue_mac_notification(f"YouTube Calendar Sync: {created_count} created, {updated_count} updated.")
 
 def main():
     sync_all = '--sync-all' in sys.argv
