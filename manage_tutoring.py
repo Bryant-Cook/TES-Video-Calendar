@@ -31,7 +31,7 @@ def get_calendar_service():
                 
         if not creds or not creds.valid:
             flow = InstalledAppFlow.from_client_secrets_file(CREDENTIALS_FILE, SCOPES)
-            creds = flow.run_local_server(host='127.0.0.1', port=52019, prompt='select_account')
+            creds = flow.run_local_server(host='localhost', port=52019, prompt='select_account')
             
         with open(TOKEN_CALENDAR, 'w') as token:
             token.write(creds.to_json())

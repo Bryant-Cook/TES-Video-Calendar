@@ -37,7 +37,7 @@ def get_service(token_file, scopes, port, api_name, api_version):
         
         if not creds or not creds.valid:
             flow = InstalledAppFlow.from_client_secrets_file(CREDENTIALS_FILE, scopes)
-            creds = flow.run_local_server(host='127.0.0.1', port=port, prompt='select_account')
+            creds = flow.run_local_server(host='localhost', port=port, prompt='select_account')
             
         with open(token_file, 'w') as token:
             token.write(creds.to_json())
