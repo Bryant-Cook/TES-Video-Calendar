@@ -163,7 +163,7 @@ def post_moxfield_comment(video_id, description):
     
     # Import decklinks to get access token safely
     import sys
-    sys.path.append('/Users/bryantcook/bin')
+    sys.path.append('/Users/bryantcook/bin/Links')
     try:
         import decklinks
         access = decklinks.get_moxfield_token()
