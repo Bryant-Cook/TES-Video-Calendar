@@ -176,12 +176,25 @@ def post_moxfield_comment(video_id, description):
         return 'false'
         
     url = f'https://api2.moxfield.com/v1/decks/all/{deck_id}/comments'
-    payload = {'text': f'Watch Video: https://youtu.be/{video_id}'}
     headers = {
         'User-Agent': 'MoxKey; theepicstorm REMOVED',
         'Content-Type': 'application/json',
         'Authorization': f'Bearer {access}'
     }
+    
+    # Check if comment already exists
+    try:
+        check_req = ur.Request(url, method='GET', headers={'User-Agent': headers['User-Agent'], 'Authorization': headers['Authorization']})
+        with ur.urlopen(check_req) as resp:
+            data = json.loads(resp.read().decode('utf-8'))
+            for comment in data.get('data', []):
+                if video_id in comment.get('text', ''):
+                    print(f"Comment for video {video_id} already exists on Moxfield deck {deck_id}.")
+                    return 'true'
+    except Exception as e:
+        print(f"Failed to check existing comments on deck {deck_id}: {e}")
+
+    payload = {'text': f'Watch Video: https://youtu.be/{video_id}'}
     req = ur.Request(url, data=json.dumps(payload).encode('utf-8'), method='POST', headers=headers)
     try:
         with ur.urlopen(req) as resp:
@@ -194,6 +207,8 @@ def post_moxfield_comment(video_id, description):
     return 'false'
 
 def sync_videos_to_calendar(calendar_service, calendar_id, videos):
+    created_count = 0
+    updated_count = 0
     now = datetime.datetime.now(datetime.timezone.utc)
     for video in videos:
         if not video['time']:
