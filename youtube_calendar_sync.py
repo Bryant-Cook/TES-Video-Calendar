@@ -16,10 +16,14 @@ CREDENTIALS_FILE = 'credentials.json'
 TOKEN_YOUTUBE = 'token_youtube.json'
 TOKEN_CALENDAR = 'token_calendar.json'
 
-def queue_mac_notification(message):
+def trigger_mac_notification(message):
     import subprocess
+    import os
+    import datetime
     try:
         subprocess.run(["osascript", "-e", f'display notification "{message}" with title "YouTube Calendar Sync"'])
+        with open(os.path.expanduser("~/.tes_notifications.log"), "a") as f:
+            f.write(f"{datetime.datetime.now().strftime('%Y-%m-%d %H:%M:%S')} - {message}\n")
     except Exception as e:
         print(f"Failed to trigger mac notification: {e}")
 
