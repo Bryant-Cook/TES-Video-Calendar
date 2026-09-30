@@ -207,6 +207,46 @@ def find_and_move_past_events(calendar_service, new_calendar_id):
     else:
         print("\nThis was a DRY RUN for past events. To actually move them, run the script with: python3 manage_tutoring.py --move-past")
 
+def delete_past_unbooked_slots(calendar_service, new_calendar_id):
+    print("\nCleaning up past unbooked availability slots...")
+    now_utc = datetime.datetime.now(datetime.timezone.utc)
+    now_str = now_utc.isoformat().replace('+00:00', 'Z')
+    
+    page_token = None
+    deleted_count = 0
+    
+    while True:
+        res = calendar_service.events().list(
+            calendarId=new_calendar_id,
+            timeMax=now_str,
+            singleEvents=True,
+            pageToken=page_token
+        ).execute()
+        
+        for event in res.get('items', []):
+            summary = event.get('summary', '')
+            if summary in ["Tutoring Slot - Available", "Tutoring Slot - Available (Special Request Only)"]:
+                end_str = event.get('end', {}).get('dateTime')
+                if not end_str:
+                    continue
+                end_dt = datetime.datetime.fromisoformat(end_str.replace('Z', '+00:00'))
+                if end_dt < now_utc:
+                    try:
+                        calendar_service.events().delete(
+                            calendarId=new_calendar_id,
+                            eventId=event['id']
+                        ).execute()
+                        deleted_count += 1
+                        print(f"Deleted past slot: {event['start'].get('dateTime')}")
+                    except Exception as e:
+                        print(f"Failed to delete slot {event['id']}: {e}")
+                        
+        page_token = res.get('nextPageToken')
+        if not page_token:
+            break
+            
+    print(f"Deleted {deleted_count} past unbooked slots.")
+
 def sync_availability(calendar_service, new_calendar_id):
     print("\nSyncing future availability (next 30 days)...")
     
@@ -350,6 +390,9 @@ def main():
         
         # 2. Future slots
         sync_availability(calendar_service, new_calendar_id)
+        
+        # 3. Clean up past unbooked slots
+        delete_past_unbooked_slots(calendar_service, new_calendar_id)
         
         print("\nTutoring calendar sync completed successfully!")
     except Exception as e:
