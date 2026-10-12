@@ -82,3 +82,26 @@ function tes_tutoring_availability_tab_content() {
     </div>
     <?php
 }
+
+// Switch to tab and smooth scroll when an availability tab anchor is clicked
+add_action( 'wp_footer', 'tes_tutoring_availability_tab_script' );
+function tes_tutoring_availability_tab_script() {
+    if ( is_product() && get_the_ID() == 7315 ) {
+        ?>
+        <script>
+        jQuery(function($) {
+            $(document).on('click', 'a[href="#tab-tutoring_availability"]', function(e) {
+                e.preventDefault();
+                $('#tab-title-tutoring_availability a').trigger('click');
+                var $target = $('#tab-tutoring_availability');
+                if ($target.length) {
+                    $('html, body').animate({
+                        scrollTop: $target.offset().top - 100
+                    }, 500);
+                }
+            });
+        });
+        </script>
+        <?php
+    }
+}
