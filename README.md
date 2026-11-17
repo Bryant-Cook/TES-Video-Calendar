@@ -12,6 +12,9 @@ A collection of calendar integration scripts and WooCommerce extensions for **Th
 - **File**: `youtube_calendar_sync.py`
 - **Description**: An automation script that uses the YouTube Data API to fetch upcoming scheduled videos and live streams, and maps them directly as events on a Google Calendar.
 
+- **Recorded calendar**: The same script also fills a public "TES Recorded Videos" calendar. Each public video, including members-only early access videos, is an all-day event on the day it was recorded. The date comes from the YouTube Studio Recording date, or from the "played on MM/DD/YY" line in the description. The recording location is never copied. The theepicstorm.com Recording Queue page (`page-templates/recording-queue.php` in the theme) embeds this calendar.
+  - `python3 youtube_calendar_sync.py --sync-all --recorded-only` rebuilds it from every video and removes deleted ones.
+
 ### 3. Tutoring Event Manager (Python Script)
 - **File**: `manage_tutoring.py`
 - **Description**: An automation utility that interfaces with the Google Calendar API to manage, update, and format booking slots or scheduled tutoring events under Eastern Time.

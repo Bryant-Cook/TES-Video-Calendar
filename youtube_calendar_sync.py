@@ -94,7 +94,7 @@ def fetch_latest_videos(youtube, playlist_id, sync_all=False):
         batch_ids = video_ids[i:i+50]
         videos_response = youtube.videos().list(
             id=','.join(batch_ids),
-            part='snippet,status'
+            part='snippet,status,recordingDetails'
         ).execute()
         
         for item in videos_response.get('items', []):
@@ -110,6 +110,7 @@ def fetch_latest_videos(youtube, playlist_id, sync_all=False):
                 'privacy': privacy,
                 'time': publish_time_str,
                 'description': item['snippet'].get('description', ''),
+                'recording_date': item.get('recordingDetails', {}).get('recordingDate'),
                 'url': f"https://www.youtube.com/watch?v={video_id}"
             })
     return videos
@@ -311,14 +312,118 @@ def sync_videos_to_calendar(calendar_service, calendar_id, videos):
     if created_count > 0 or updated_count > 0:
         queue_mac_notification(f"YouTube Calendar Sync: {created_count} created, {updated_count} updated.")
 
+# --- Recorded calendar --------------------------------------------------------
+# A second, public calendar with one all-day event per public video on the day it
+# was recorded. It is embedded on the theepicstorm.com Recording Queue page.
+# It never includes the recording location.
+
+RECORDED_CALENDAR_NAME = 'TES Recorded Videos'
+PLAYED_ON = re.compile(r'played on:?[\s_*]*(\d{1,2})/(\d{1,2})/(\d{2,4})', re.I)
+
+def get_or_create_recorded_calendar(calendar_service):
+    for cal in calendar_service.calendarList().list().execute().get('items', []):
+        if cal['summary'] == RECORDED_CALENDAR_NAME:
+            return cal['id']
+    created = calendar_service.calendars().insert(body={
+        'summary': RECORDED_CALENDAR_NAME,
+        'description': 'The day each The EPIC Storm video was recorded.',
+        'timeZone': 'America/New_York'
+    }).execute()
+    # Public read access, so the website can embed the calendar.
+    calendar_service.acl().insert(calendarId=created['id'], body={'role': 'reader', 'scope': {'type': 'default'}}).execute()
+    print(f"Created new calendar: {RECORDED_CALENDAR_NAME}")
+    return created['id']
+
+def recorded_date(video):
+    """The Recording date from YouTube Studio, else the 'played on' date in the description."""
+    if video.get('recording_date'):
+        return video['recording_date'][:10]
+    m = PLAYED_ON.search(video.get('description', ''))
+    if not m:
+        return None
+    month, day, year = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    if year < 100:
+        year += 2000
+    try:
+        return datetime.date(year, month, day).isoformat()
+    except ValueError:
+        return None
+
+def calendar_call(request):
+    """Run a Calendar API request, waiting and retrying when Google rate-limits it."""
+    for attempt in range(5):
+        try:
+            return request.execute()
+        except Exception as e:
+            if attempt < 4 and ('rateLimitExceeded' in str(e) or 'Rate Limit' in str(e) or ' 403 ' in str(e) or ' 429 ' in str(e)):
+                time.sleep(2 ** attempt)
+                continue
+            raise
+
+def sync_recorded_calendar(calendar_service, calendar_id, videos, full_list=False):
+    """Add, update, or remove recorded-day events. full_list=True also removes deleted videos."""
+    existing, page = {}, None
+    while True:
+        resp = calendar_service.events().list(calendarId=calendar_id, maxResults=2500, pageToken=page).execute()
+        for ev in resp.get('items', []):
+            vid = ev.get('extendedProperties', {}).get('private', {}).get('youtube_video_id')
+            if vid:
+                existing[vid] = ev
+        page = resp.get('nextPageToken')
+        if not page:
+            break
+
+    created = updated = removed = 0
+    seen = set()
+    for video in videos:
+        vid = video['id']
+        seen.add(vid)
+        day = recorded_date(video)
+        ev = existing.get(vid)
+        # Public videos appear, including members-only early access videos (public, with a
+        # later publishAt). Private and unlisted videos stay off the public calendar.
+        if video['privacy'] != 'public' or not day:
+            if ev:
+                calendar_call(calendar_service.events().delete(calendarId=calendar_id, eventId=ev['id']))
+                removed += 1
+            continue
+        end = (datetime.date.fromisoformat(day) + datetime.timedelta(days=1)).isoformat()
+        body = {
+            'summary': video['title'],
+            'description': video['url'],
+            'start': {'date': day},
+            'end': {'date': end},
+            'transparency': 'transparent',
+            'reminders': {'useDefault': False, 'overrides': []},
+            'extendedProperties': {'private': {'youtube_video_id': vid}},
+        }
+        if not ev:
+            calendar_call(calendar_service.events().insert(calendarId=calendar_id, body=body))
+            created += 1
+        elif ev.get('summary') != body['summary'] or ev.get('description') != body['description'] or ev['start'].get('date') != day:
+            calendar_call(calendar_service.events().patch(calendarId=calendar_id, eventId=ev['id'], body=body))
+            updated += 1
+        else:
+            continue
+        time.sleep(0.1)
+
+    if full_list:
+        for vid, ev in existing.items():
+            if vid not in seen:
+                calendar_call(calendar_service.events().delete(calendarId=calendar_id, eventId=ev['id']))
+                removed += 1
+    print(f"Recorded calendar: {created} created, {updated} updated, {removed} removed.")
+
 def main():
     sync_all = '--sync-all' in sys.argv
     try:
         youtube, calendar = get_google_services()
         playlist_id = get_uploads_playlist_id(youtube)
         videos = fetch_latest_videos(youtube, playlist_id, sync_all=sync_all)
-        calendar_id = get_or_create_calendar(calendar)
-        sync_videos_to_calendar(calendar, calendar_id, videos)
+        if '--recorded-only' not in sys.argv:
+            calendar_id = get_or_create_calendar(calendar)
+            sync_videos_to_calendar(calendar, calendar_id, videos)
+        sync_recorded_calendar(calendar, get_or_create_recorded_calendar(calendar), videos, full_list=sync_all)
         print("Sync completed successfully.")
     except Exception as e:
         print(f"Error occurred during sync: {e}")
