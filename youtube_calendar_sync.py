@@ -410,18 +410,28 @@ def calendar_call(request):
 
 def sync_recorded_calendar(calendar_service, calendar_id, videos, full_list=False):
     """Add, update, or remove recorded-day events. full_list=True also removes deleted videos."""
-    existing, page = {}, None
+    existing, extras, page = {}, [], None
     while True:
         resp = calendar_service.events().list(calendarId=calendar_id, maxResults=2500, pageToken=page).execute()
         for ev in resp.get('items', []):
             vid = ev.get('extendedProperties', {}).get('private', {}).get('youtube_video_id')
-            if vid:
+            if not vid:
+                continue
+            if vid in existing:
+                # Keep one event per video. Prefer the timed copy over an old all-day copy.
+                if 'date' in existing[vid]['start'] and 'dateTime' in ev['start']:
+                    existing[vid], ev = ev, existing[vid]
+                extras.append(ev)
+            else:
                 existing[vid] = ev
         page = resp.get('nextPageToken')
         if not page:
             break
 
     created = updated = removed = 0
+    for ev in extras:
+        calendar_call(calendar_service.events().delete(calendarId=calendar_id, eventId=ev['id']))
+        removed += 1
     seen = set()
     for video in videos:
         vid = video['id']
