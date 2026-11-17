@@ -117,6 +117,7 @@ def fetch_latest_videos(youtube, playlist_id, sync_all=False):
                 'title': title,
                 'privacy': privacy,
                 'time': publish_time_str,
+                'publish_at': item['status'].get('publishAt'),
                 'description': item['snippet'].get('description', ''),
                 'recording_date': item.get('recordingDetails', {}).get('recordingDate'),
                 'url': f"https://www.youtube.com/watch?v={video_id}"
@@ -249,6 +250,16 @@ def sync_videos_to_calendar(calendar_service, calendar_id, videos):
         ).execute()
         
         events = existing_events.get('items', [])
+
+        # A private or unlisted video with no scheduled publish time is an upload in
+        # progress (or a draft). Its only time is the upload time, so keep it off the
+        # schedule until it gets a publish time.
+        if video['privacy'] != 'public' and not video.get('publish_at'):
+            for ev in events:
+                calendar_service.events().delete(calendarId=calendar_id, eventId=ev['id']).execute()
+                print(f"Removed unscheduled upload: {ev.get('summary')}")
+            continue
+
         comment_status = None
         if events:
             event = events[0]
