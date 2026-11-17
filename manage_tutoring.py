@@ -30,6 +30,9 @@ def get_calendar_service():
                 creds = None
                 
         if not creds or not creds.valid:
+            # Cron has no browser for the sign-in page; stop instead of waiting forever.
+            if not sys.stdin.isatty():
+                raise RuntimeError(f"{TOKEN_CALENDAR} expired. Run this script by hand to sign in again.")
             flow = InstalledAppFlow.from_client_secrets_file(CREDENTIALS_FILE, SCOPES)
             creds = flow.run_local_server(host='localhost', port=52019, access_type='offline', prompt='consent')
             

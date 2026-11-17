@@ -17,11 +17,16 @@ TOKEN_YOUTUBE = 'token_youtube.json'
 TOKEN_CALENDAR = 'token_calendar.json'
 
 def queue_mac_notification(message):
-    import subprocess
+    """On the Mac, show a notification. On the bots server, queue it for poll_yt_notifications.sh."""
     try:
-        subprocess.run(["osascript", "-e", f'display notification "{message}" with title "YouTube Calendar Sync"'])
+        if sys.platform == 'darwin':
+            import subprocess
+            subprocess.run(["osascript", "-e", f'display notification "{message}" with title "YouTube Calendar Sync"'])
+        else:
+            with open(os.path.expanduser("~/TES-YouTube-Plugin/notifications_queue.txt"), "a") as f:
+                f.write(message + "\n")
     except Exception as e:
-        print(f"Failed to trigger mac notification: {e}")
+        print(f"Failed to send notification: {e}")
 
 def get_service(token_file, scopes, port, api_name, api_version):
     creds = None
@@ -36,6 +41,9 @@ def get_service(token_file, scopes, port, api_name, api_version):
                 creds = None
         
         if not creds or not creds.valid:
+            # Cron has no browser for the sign-in page; stop instead of waiting forever.
+            if not sys.stdin.isatty():
+                raise RuntimeError(f"{token_file} expired. Run this script by hand to sign in again.")
             flow = InstalledAppFlow.from_client_secrets_file(CREDENTIALS_FILE, scopes)
             creds = flow.run_local_server(host='localhost', port=port, access_type='offline', prompt='consent')
             
@@ -164,7 +172,7 @@ def post_moxfield_comment(video_id, description):
     
     # Import decklinks to get access token safely
     import sys
-    sys.path.append('/Users/bryantcook/bin/Links')
+    sys.path.append(os.path.expanduser('~/bin/Links'))
     try:
         import decklinks
         access = decklinks.get_moxfield_token()
@@ -207,6 +215,8 @@ def post_moxfield_comment(video_id, description):
         return 'false'
     return 'false'
 
+MOXFIELD_READY = os.path.exists(os.path.expanduser('~/bin/Links/decklinks.py'))
+
 def sync_videos_to_calendar(calendar_service, calendar_id, videos):
     created_count = 0
     updated_count = 0
@@ -244,8 +254,9 @@ def sync_videos_to_calendar(calendar_service, calendar_id, videos):
             event = events[0]
             comment_status = event.get('extendedProperties', {}).get('private', {}).get('moxfield_comment_posted')
             
-        # Post comment immediately once the video is scheduled/synced
-        if not comment_status or comment_status in ('false', 'na'):
+        # Post comment immediately once the video is scheduled/synced.
+        # Only where decklinks.py (the Moxfield token) exists, which is the Mac.
+        if MOXFIELD_READY and (not comment_status or comment_status in ('false', 'na')):
             comment_status = post_moxfield_comment(video_id, video.get('description', ''))
             
         event_body = {
@@ -288,8 +299,10 @@ def sync_videos_to_calendar(calendar_service, calendar_id, videos):
                 if len(overrides) != 2 or not any(o.get('minutes') == 60 for o in overrides) or not any(o.get('minutes') == 10 for o in overrides):
                     needs_reminder_update = True
             
-            # Normalize ISO strings for comparison
-            if current_start != start_time or current_summary != event_title or current_comment_status != comment_status or needs_reminder_update:
+            # Compare instants, not strings: Calendar returns '-05:00' times, YouTube returns 'Z' times.
+            def as_instant(value):
+                return datetime.datetime.fromisoformat(value.replace('Z', '+00:00')) if value else None
+            if as_instant(current_start) != dt_start or current_summary != event_title or current_comment_status != comment_status or needs_reminder_update:
                 calendar_service.events().patch(
                     calendarId=calendar_id,
                     eventId=event_id,
