@@ -325,12 +325,47 @@ def sync_videos_to_calendar(calendar_service, calendar_id, videos):
     if created_count > 0 or updated_count > 0:
         queue_mac_notification(f"YouTube Calendar Sync: {created_count} created, {updated_count} updated.")
 
+def remove_deleted_videos(youtube, calendar_service, calendar_id, videos):
+    """Delete schedule events whose video no longer exists on YouTube.
+
+    Only events from the oldest fetched video onward are checked, and each
+    missing ID is confirmed with the YouTube API before its event is deleted.
+    """
+    times = [v['time'] for v in videos if v['time']]
+    if not times:
+        return
+    time_min = min(times).replace('+00:00', 'Z')
+    fetched = {v['id'] for v in videos}
+    stale, page = {}, None
+    while True:
+        resp = calendar_service.events().list(calendarId=calendar_id, timeMin=time_min, maxResults=2500, pageToken=page).execute()
+        for ev in resp.get('items', []):
+            vid = ev.get('extendedProperties', {}).get('private', {}).get('youtube_video_id')
+            if vid and vid not in fetched:
+                stale.setdefault(vid, []).append(ev)
+        page = resp.get('nextPageToken')
+        if not page:
+            break
+    ids = list(stale)
+    for i in range(0, len(ids), 50):
+        alive = {item['id'] for item in youtube.videos().list(id=','.join(ids[i:i+50]), part='id').execute().get('items', [])}
+        for vid in ids[i:i+50]:
+            if vid in alive:
+                continue
+            for ev in stale[vid]:
+                calendar_service.events().delete(calendarId=calendar_id, eventId=ev['id']).execute()
+                print(f"Removed event for deleted video {vid}: {ev.get('summary')}")
+
 # --- Recorded calendar --------------------------------------------------------
-# A second, public calendar with one all-day event per public video on the day it
-# was recorded. It is embedded on the theepicstorm.com Recording Queue page.
+# A second, public calendar with one event per public video on the day it was
+# recorded. It is embedded on the theepicstorm.com Recording Queue page.
 # It never includes the recording location.
+# YouTube stores only a recording date, not a time, so each event is a fixed
+# 2pm-3pm Eastern block instead of an all-day event.
 
 RECORDED_CALENDAR_NAME = 'TES Recorded Videos'
+RECORDED_TZ = 'America/New_York'
+RECORDED_START, RECORDED_END = '14:00:00', '15:00:00'
 PLAYED_ON = re.compile(r'played on:?[\s_*]*(\d{1,2})/(\d{1,2})/(\d{2,4})', re.I)
 
 def get_or_create_recorded_calendar(calendar_service):
@@ -400,12 +435,12 @@ def sync_recorded_calendar(calendar_service, calendar_id, videos, full_list=Fals
                 calendar_call(calendar_service.events().delete(calendarId=calendar_id, eventId=ev['id']))
                 removed += 1
             continue
-        end = (datetime.date.fromisoformat(day) + datetime.timedelta(days=1)).isoformat()
+        start_dt = f"{day}T{RECORDED_START}"
         body = {
             'summary': video['title'],
             'description': video['url'],
-            'start': {'date': day},
-            'end': {'date': end},
+            'start': {'dateTime': start_dt, 'timeZone': RECORDED_TZ},
+            'end': {'dateTime': f"{day}T{RECORDED_END}", 'timeZone': RECORDED_TZ},
             'transparency': 'transparent',
             'reminders': {'useDefault': False, 'overrides': []},
             'extendedProperties': {'private': {'youtube_video_id': vid}},
@@ -413,8 +448,9 @@ def sync_recorded_calendar(calendar_service, calendar_id, videos, full_list=Fals
         if not ev:
             calendar_call(calendar_service.events().insert(calendarId=calendar_id, body=body))
             created += 1
-        elif ev.get('summary') != body['summary'] or ev.get('description') != body['description'] or ev['start'].get('date') != day:
-            calendar_call(calendar_service.events().patch(calendarId=calendar_id, eventId=ev['id'], body=body))
+        elif ev.get('summary') != body['summary'] or ev.get('description') != body['description'] or not ev['start'].get('dateTime', '').startswith(start_dt):
+            # update, not patch: a patch would keep the old all-day 'date' field next to 'dateTime'.
+            calendar_call(calendar_service.events().update(calendarId=calendar_id, eventId=ev['id'], body=body))
             updated += 1
         else:
             continue
@@ -436,6 +472,7 @@ def main():
         if '--recorded-only' not in sys.argv:
             calendar_id = get_or_create_calendar(calendar)
             sync_videos_to_calendar(calendar, calendar_id, videos)
+            remove_deleted_videos(youtube, calendar, calendar_id, videos)
         sync_recorded_calendar(calendar, get_or_create_recorded_calendar(calendar), videos, full_list=sync_all)
         print("Sync completed successfully.")
     except Exception as e:
