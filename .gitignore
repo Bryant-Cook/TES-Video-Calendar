@@ -1,0 +1,10 @@
+# Google sign-in files stay local (never commit)
+credentials.json
+token*.json
+
+# Generated files
+__pycache__/
+*.log
+.DS_Store
+.venv/
+*.bak-*
