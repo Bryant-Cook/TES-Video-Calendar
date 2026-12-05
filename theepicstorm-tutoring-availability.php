@@ -58,12 +58,12 @@ function tes_tutoring_availability_tab_content() {
     </style>
     
     <div class="tes-tutoring-availability-wrapper">
-        <h2 style="margin-bottom: 20px;"><?php esc_html_e( 'Tutoring Availability', 'woocommerce' ); ?></h2>
-        <p style="margin-bottom: 20px; font-size: 15px; line-height: 1.6;">
+        <h2 class="mb-4"><?php esc_html_e( 'Tutoring Availability', 'woocommerce' ); ?></h2>
+        <p class="mb-4">
             Below is the current tutoring availability calendar. Sessions are available in 1-hour blocks. 
             Please confirm your preferred time matches one of the open slots below before booking.
         </p>
-        <blockquote class="bg-color-quaternary-1 dm-darken p-4" style="margin-bottom: 20px;">
+        <blockquote class="bg-color-quaternary-1 dm-darken p-4 mb-4">
             <p class="mb-0">
                 <strong>Note:</strong> Weekend morning sessions (7:00 AM – 9:00 AM EST) are reserved for international clients and are by special request only.
             </p>
@@ -76,7 +76,8 @@ function tes_tutoring_availability_tab_content() {
         <div class="tes-calendar-iframe-container">
             <iframe src="<?php echo $iframe_src; ?>" 
                     frameborder="0" 
-                    scrolling="no">
+                    scrolling="no"
+                    title="Tutoring availability calendar">
             </iframe>
         </div>
     </div>
