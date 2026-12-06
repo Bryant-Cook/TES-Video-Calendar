@@ -21,7 +21,9 @@ def queue_mac_notification(message):
     try:
         if sys.platform == 'darwin':
             import subprocess
-            subprocess.run(["osascript", "-e", f'display notification "{message}" with title "YouTube Calendar Sync"'])
+            # Clickable: ~/bin/notify opens Google Calendar (or the first link in the message).
+            subprocess.run([os.path.expanduser("~/bin/notify"), "YouTube Calendar Sync", message,
+                            "" if "http" in message else "https://calendar.google.com"])
         else:
             with open(os.path.expanduser("~/TES-YouTube-Plugin/notifications_queue.txt"), "a") as f:
                 f.write(message + "\n")
