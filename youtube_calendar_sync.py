@@ -16,17 +16,16 @@ CREDENTIALS_FILE = 'credentials.json'
 TOKEN_YOUTUBE = 'token_youtube.json'
 TOKEN_CALENDAR = 'token_calendar.json'
 
-def queue_mac_notification(message):
-    """On the Mac, show a notification. On the bots server, queue it for poll_yt_notifications.sh."""
+def queue_mac_notification(message, url="https://calendar.google.com"):
+    """On the Mac, show a notification. On the bots server, queue it for poll_yt_notifications.sh.
+    A click opens `url` (the server queues it as "message<TAB>url")."""
     try:
         if sys.platform == 'darwin':
             import subprocess
-            # Clickable: ~/bin/notify opens Google Calendar (or the first link in the message).
-            subprocess.run([os.path.expanduser("~/bin/notify"), "YouTube Calendar Sync", message,
-                            "" if "http" in message else "https://calendar.google.com"])
+            subprocess.run([os.path.expanduser("~/bin/notify"), "YouTube Calendar Sync", message, url or ""])
         else:
             with open(os.path.expanduser("~/TES-YouTube-Plugin/notifications_queue.txt"), "a") as f:
-                f.write(message + "\n")
+                f.write(message.replace("\t", " ") + ("\t" + url if url else "") + "\n")
     except Exception as e:
         print(f"Failed to send notification: {e}")
 
@@ -220,9 +219,16 @@ def post_moxfield_comment(video_id, description):
 
 MOXFIELD_READY = os.path.exists(os.path.expanduser('~/bin/Links/decklinks.py'))
 
+def calendar_day_link(start_time):
+    """Google Calendar day view for an ISO start time, in Eastern time."""
+    from zoneinfo import ZoneInfo
+    day = datetime.datetime.fromisoformat(start_time.replace('Z', '+00:00')).astimezone(ZoneInfo('America/New_York'))
+    return f"https://calendar.google.com/calendar/r/day/{day.year}/{day.month}/{day.day}"
+
 def sync_videos_to_calendar(calendar_service, calendar_id, videos):
     created_count = 0
     updated_count = 0
+    changed = []   # (event link, start time) of each created or updated event
     now = datetime.datetime.now(datetime.timezone.utc)
     for video in videos:
         if not video['time']:
@@ -316,19 +322,21 @@ def sync_videos_to_calendar(calendar_service, calendar_id, videos):
             def as_instant(value):
                 return datetime.datetime.fromisoformat(value.replace('Z', '+00:00')) if value else None
             if as_instant(current_start) != dt_start or current_summary != event_title or current_comment_status != comment_status or needs_reminder_update:
-                calendar_service.events().patch(
+                saved = calendar_service.events().patch(
                     calendarId=calendar_id,
                     eventId=event_id,
                     body=event_body
                 ).execute()
+                changed.append((saved.get('htmlLink'), start_time))
                 print(f"Updated: {event_title} (Moxfield comment status: {comment_status})")
                 updated_count += 1
         else:
             # Event doesn't exist — create it
-            calendar_service.events().insert(
+            saved = calendar_service.events().insert(
                 calendarId=calendar_id,
                 body=event_body
             ).execute()
+            changed.append((saved.get('htmlLink'), start_time))
             print(f"Created event: {event_title} (Moxfield comment status: {comment_status})")
             created_count += 1
             
@@ -336,7 +344,12 @@ def sync_videos_to_calendar(calendar_service, calendar_id, videos):
         time.sleep(0.1)
         
     if created_count > 0 or updated_count > 0:
-        queue_mac_notification(f"YouTube Calendar Sync: {created_count} created, {updated_count} updated.")
+        # One event: open that event. More: open the day of the earliest one.
+        if len(changed) == 1 and changed[0][0]:
+            link = changed[0][0]
+        else:
+            link = calendar_day_link(min(t for _, t in changed))
+        queue_mac_notification(f"YouTube Calendar Sync: {created_count} created, {updated_count} updated.", link)
 
 def remove_deleted_videos(youtube, calendar_service, calendar_id, videos):
     """Delete schedule events whose video no longer exists on YouTube.
