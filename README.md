@@ -1,5 +1,7 @@
 # TES-Video-Calendar
 
+[![Checks](https://github.com/Bryant-Cook/TES-Video-Calendar/actions/workflows/checks.yml/badge.svg)](https://github.com/Bryant-Cook/TES-Video-Calendar/actions/workflows/checks.yml)
+
 A collection of calendar integration scripts and WooCommerce extensions for **The EPIC Storm** website, automating tutoring availability scheduling and YouTube release schedules.
 
 ## Sub-Projects
