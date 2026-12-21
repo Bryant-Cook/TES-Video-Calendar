@@ -24,7 +24,7 @@ def queue_mac_notification(message, url="https://calendar.google.com"):
             import subprocess
             subprocess.run([os.path.expanduser("~/bin/notify"), "YouTube Calendar Sync", message, url or ""])
         else:
-            with open(os.path.expanduser("~/TES-YouTube-Plugin/notifications_queue.txt"), "a") as f:
+            with open(os.path.expanduser("~/TES-YouTube-Manager/notifications_queue.txt"), "a") as f:
                 f.write(message.replace("\t", " ") + ("\t" + url if url else "") + "\n")
     except Exception as e:
         print(f"Failed to send notification: {e}")
