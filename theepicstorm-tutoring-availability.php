@@ -4,7 +4,7 @@
  * Description: Adds a custom "Availability" tab with an embedded Google Calendar to the WooCommerce tutoring session product page.
  * Version: 1.0.0
  * Author: Bryant Cook
- * License: GPL-2.0+
+ * License: MIT
  */
 
 // Prevent direct access
