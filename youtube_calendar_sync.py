@@ -16,6 +16,15 @@ CREDENTIALS_FILE = 'credentials.json'
 TOKEN_YOUTUBE = 'token_youtube.json'
 TOKEN_CALENDAR = 'token_calendar.json'
 
+def moxfield_user_agent():
+    """Returns the private Moxfield API user agent (env variable or ~/.moxfield_user_agent)."""
+    agent = os.environ.get('MOXFIELD_USER_AGENT')
+    if agent:
+        return agent
+    with open(os.path.expanduser('~/.moxfield_user_agent'), encoding='utf-8') as f:
+        return f.read().strip()
+
+
 def queue_mac_notification(message, url="https://calendar.google.com"):
     """On the Mac, show a notification. On the bots server, queue it for poll_yt_notifications.sh.
     A click opens `url` (the server queues it as "message<TAB>url")."""
@@ -188,7 +197,7 @@ def post_moxfield_comment(video_id, description):
         
     url = f'https://api2.moxfield.com/v1/decks/all/{deck_id}/comments'
     headers = {
-        'User-Agent': 'MoxKey; theepicstorm REMOVED',
+        'User-Agent': moxfield_user_agent(),
         'Content-Type': 'application/json',
         'Authorization': f'Bearer {access}'
     }
